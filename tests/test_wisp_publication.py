@@ -97,3 +97,46 @@ def test_published_title_respects_an_existing_wisp_alias(spook):
     spook.wait_until(lambda: spook.page().text.count('data-summary="done"') == 2)
     assert sorted(item["title"] for item in entries(spook)) == ["2026-11-06 14-02 Первая", "2026-11-06 14-02 План (2)"]
     assert first.read_text(encoding="utf-8") == page
+
+
+def test_retry_after_wisp_migration_publishes_to_meetings_and_allows_next_session(spook):
+    html = spook.meetings_dir
+    index = html / "index.html"
+    script = spook.wisp_dir / "scripts/wiki_html.py"
+    script.write_text("from selection import refresh\nrefresh()\n", encoding="utf-8")
+    capture(spook, "План")
+    spook.stop()
+    spook.wait_until(lambda: "Повторить сохранение" in spook.page().text)
+    [previous] = spook.pages()
+    transcript = read_page(previous).transcript
+
+    index.write_text('<meta name="wisp-tree" content="2">' + index.read_text(encoding="utf-8"), encoding="utf-8")
+    script.with_name("selection.py").write_text(
+        'import json, re\n'
+        'from pathlib import Path\n'
+        'def refresh():\n'
+        '    root = Path("html")\n'
+        '    index = root / "index.html"\n'
+        '    assert list(root.glob("*.html")) == [index]\n'
+        '    [page] = (root / "Встречи").glob("*.html")\n'
+        '    entries = [{"title": "План", "section": "Встречи", "file": page.relative_to(root).as_posix()},\n'
+        '               {"title": "Raft", "file": "Работа/raft.html"}]\n'
+        '    source = re.sub(r\'(id="wiki-index">).*?(</script>)\',\n'
+        '                    lambda m: m[1] + json.dumps(entries) + m[2], index.read_text(), flags=re.S)\n'
+        '    index.write_text(source)\n',
+        encoding="utf-8",
+    )
+    spook.agent.play("summary")
+    spook.restart_service(1)
+    spook.wait_until(lambda: 'data-summary="done"' in spook.page().text)
+
+    page = html / "Встречи" / previous.name
+    assert not previous.exists() and not list(spook.drafts_dir.glob("*.html"))
+    assert read_page(page).transcript == transcript and read_page(page).summary
+    assert 'href="../index.html"' in page.read_text(encoding="utf-8")
+    assert str(page) in spook.http.get(f"{spook.base_url}/notes").text
+    response = spook.http.post(f"{spook.base_url}/notes/wisp", data={"note": str(page)})
+    assert response.status_code == 200
+    [call] = spook.agent.calls()
+    assert call["input"]["wisp_notes"] == [{"title": "Raft", "file": "../%D0%A0%D0%B0%D0%B1%D0%BE%D1%82%D0%B0/raft.html"}]
+    assert spook.start_meeting().status_code == 200

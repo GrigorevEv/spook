@@ -43,6 +43,30 @@ def page_meta(page: str) -> dict:
     return {}
 
 
+def html_folder(path: Path) -> Path:
+    folder = path.parent
+    if folder.name == SECTION and folder.parent.name == "html":
+        return folder.parent
+    return folder
+
+
+def publication_folder(folder: Path) -> Path:
+    if '<meta name="wisp-tree" content="2">' not in (folder / "index.html").read_text(encoding="utf-8"):
+        return folder
+    meetings = folder / SECTION
+    if meetings.is_symlink():
+        raise OSError("Папка раздела «Встречи» ведёт по ссылке")
+    meetings.mkdir(exist_ok=True)
+    return meetings
+
+
+def _page_file(value: str) -> bool:
+    *folders, name = value.split("/")
+    return bool(_PAGE_FILE.fullmatch(name) and name != "index.html"
+                and all(part and not part.startswith((".", "_")) and "\\" not in part
+                        and part.isprintable() for part in folders))
+
+
 def index_entries(folder: Path) -> list[dict]:
     index = (folder / "index.html").read_text(encoding="utf-8")
     _require_meetings_section(index)
@@ -55,7 +79,7 @@ def index_entries(folder: Path) -> list[dict]:
         raise OSError("В Wisp отсутствует список страниц")
     return [entry for entry in entries if isinstance(entry, dict)
             and isinstance(entry.get("title"), str) and isinstance(entry.get("file"), str)
-            and _PAGE_FILE.fullmatch(entry["file"]) and entry["file"] != "index.html"]
+            and _page_file(entry["file"])]
 
 
 def json_html(data: dict) -> str:
@@ -92,10 +116,10 @@ def page_style(folder: Path) -> tuple[str, str]:
 
 
 def refresh_index(page: Path) -> None:
-    folder = page.parent
+    folder = html_folder(page)
     try:
         result = subprocess.run(
-            [sys.executable, "-I", str(folder.parent / "scripts" / "wiki_html.py"), "index", "--html-only"],
+            [sys.executable, "-E", "-s", str(folder.parent / "scripts" / "wiki_html.py"), "index", "--html-only"],
             cwd=folder.parent, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
             timeout=60, check=False, encoding="utf-8", errors="replace",
         )
@@ -104,7 +128,8 @@ def refresh_index(page: Path) -> None:
     if result.returncode:
         reason = result.stderr.strip().splitlines()[-1:] or [f"код {result.returncode}"]
         raise OSError(f"Wisp не обновил раздел «Встречи»: {reason[0]}")
-    if not any(entry.get("section") == SECTION and entry["file"] == page.name for entry in index_entries(folder)):
+    relative = page.relative_to(folder).as_posix()
+    if not any(entry.get("section") == SECTION and entry["file"] == relative for entry in index_entries(folder)):
         raise OSError("Заметка отсутствует в разделе «Встречи» Wisp")
 
 
@@ -124,8 +149,9 @@ def write_page(path: Path, page: str, *, create: bool = False) -> None:
         try:
             file.write(page.encode("utf-8"))
             file.flush()
-            if path.parent.name == "html":
-                mode_source = path if not create and path.exists() else path.parent / "index.html"
+            folder = html_folder(path)
+            if folder.name == "html":
+                mode_source = path if not create and path.exists() else folder / "index.html"
                 os.fchmod(file.fileno(), S_IMODE(mode_source.stat().st_mode) & 0o666)
             if create:
                 os.link(temporary, path)
