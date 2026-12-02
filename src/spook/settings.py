@@ -10,6 +10,7 @@ from enum import StrEnum
 from pathlib import Path
 from typing import Any, Mapping
 
+from spook import wisp
 from spook.audio import Source
 
 
@@ -105,7 +106,10 @@ class Settings:
         return self.meeting
 
     def kind_folders(self) -> list[tuple[SessionKind, Path]]:
-        return [(SessionKind.MEETING, self.wisp / "html")]
+        html = self.wisp / "html"
+        meetings = html / wisp.SECTION
+        folders = [html, meetings] if meetings.is_dir() and not meetings.is_symlink() else [html]
+        return [(SessionKind.MEETING, folder) for folder in folders]
 
 
 def config_dir() -> Path:

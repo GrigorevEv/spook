@@ -129,11 +129,12 @@ def _with(options: tuple[str, ...], value: str) -> tuple[str, ...]:
 
 def list_notes(settings: Settings, agent: AgentQueue, session_note: Path | None = None) -> list[NoteEntry]:
     entries: list[NoteEntry] = []
-    folder = settings.wisp / "html"
-    try:
-        files = list(folder.glob("[0-9][0-9][0-9][0-9]-*.html"))
-    except OSError:
-        files = []
+    files = []
+    for _, folder in settings.kind_folders():
+        try:
+            files.extend(folder.glob("[0-9][0-9][0-9][0-9]-*.html"))
+        except OSError:
+            continue
     if session_note is not None and Note(session_note).is_draft:
         files.append(session_note)
     for path in files:

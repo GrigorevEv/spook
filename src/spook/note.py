@@ -96,7 +96,7 @@ class Note:
 
     @property
     def folder(self) -> Path:
-        return self.path.parent.parent / "html" if self.is_draft else self.path.parent
+        return self.path.parent.parent / "html" if self.is_draft else wisp.html_folder(self.path)
 
     def read(self) -> str:
         if self.path.is_symlink():
@@ -214,17 +214,22 @@ class Note:
         meta = wisp.page_meta(page)
         folder = self.folder
         with wisp.write_lock(folder):
+            destination = wisp.publication_folder(folder)
             aliases = {
                 alias.casefold()
                 for entry in wisp.index_entries(folder)
                 for alias in (entry.get("aliases") or []) if isinstance(alias, str)
             }
             for name in _candidate_names(_name(meta["spook"])):
-                path = folder / wisp.page_filename(name)
+                path = destination / wisp.page_filename(name)
                 if name.casefold() in aliases and not path.exists():
                     continue
                 meta["title"] = name
-                published = wisp.with_meta(wisp.with_title(page, name), meta)
+                original = wisp.with_meta(wisp.with_title(page, name), meta)
+                published = original
+                if destination != folder:
+                    published = original.replace('<a class="home" href="index.html"',
+                                                 '<a class="home" href="../index.html"', 1)
                 try:
                     wisp.write_page(path, published, create=True)
                 except FileExistsError:
@@ -232,6 +237,10 @@ class Note:
                         continue
                     if note_properties(path.read_text(encoding="utf-8", errors="replace")).get("id") != meta["spook"]["id"]:
                         continue
+                previous = folder / path.name
+                if (previous != path and not previous.is_symlink() and previous.is_file()
+                        and previous.read_bytes() == original.encode("utf-8")):
+                    previous.unlink()
                 break
         wisp.refresh_index(path)
         self.path = path
@@ -286,9 +295,10 @@ class TranscriptGuard:
 
     @staticmethod
     def snapshot_path(note_path: Path, snapshot_id: str) -> Path:
-        if not re.fullmatch("[0-9a-f]{32}", snapshot_id) or note_path.parent.name != "html":
+        html = wisp.html_folder(note_path)
+        if not re.fullmatch("[0-9a-f]{32}", snapshot_id) or html.name != "html" or note_path.parent.is_symlink():
             raise ValueError("Некорректный идентификатор снимка Транскрипта")
-        folder = note_path.parent.parent / _DRAFTS
+        folder = html.parent / _DRAFTS
         if folder.is_symlink():
             raise OSError("Рабочая папка Wisp ведёт по ссылке")
         return folder / f"agent-{snapshot_id}.guard"

@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
+from urllib.parse import quote
 
 from spook import wisp
 from spook.note import Note
@@ -43,9 +45,9 @@ def meeting_input(settings: Settings, note: Note, skill: str) -> str:
         "topic": note.topic,
         "terms_dictionary": settings.terms_dictionary.read_text(encoding="utf-8"),
         "wisp_notes": [
-            {"title": entry["title"], "file": entry["file"]}
+            {"title": entry["title"], "file": quote(os.path.relpath(note.folder / entry["file"], note.path.parent))}
             for entry in wisp.index_entries(note.folder)
-            if entry["file"] != note.path.name
+            if note.folder / entry["file"] != note.path
         ],
         "transcript": note.transcript_markdown(),
     }, ensure_ascii=False)
